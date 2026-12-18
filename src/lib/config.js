@@ -6,6 +6,9 @@ const DEFAULTS = {
   COMPLETED_RETENTION_SECONDS: '86400', // 24 hours
 };
 
+// 100 years. Far larger values would give Redis an expiry time it rejects.
+const MAX_RETENTION_SECONDS = 3_153_600_000;
+
 // `env` is a parameter so tests can pass a plain object.
 export function loadConfig(env = process.env) {
   // Only a missing variable gets its default. An empty one ("PORT=") stays
@@ -18,7 +21,7 @@ export function loadConfig(env = process.env) {
     completedRetentionSeconds: parseWholeNumber(
       'COMPLETED_RETENTION_SECONDS',
       read('COMPLETED_RETENTION_SECONDS'),
-      Number.MAX_SAFE_INTEGER,
+      MAX_RETENTION_SECONDS,
     ),
   };
 }

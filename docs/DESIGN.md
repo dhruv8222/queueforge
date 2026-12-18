@@ -249,7 +249,7 @@ Rules worth knowing:
 
 ### Decisions: how long jobs are kept
 
-**Completed jobs are kept for `COMPLETED_RETENTION_SECONDS`, default 86400 (24 hours).** This environment variable is read by the worker, which must refuse to start if the value is not a whole number above 0. A heavy k6 test can use a short period to limit memory use.
+**Completed jobs are kept for `COMPLETED_RETENTION_SECONDS`, default 86400 (24 hours).** This environment variable is read by the worker, which must refuse to start if the value is not a whole number from 1 to 3153600000 (100 years). A heavy k6 test can use a short period to limit memory use.
 
 `complete` works out the deletion time, sets the hash to expire then, and uses that time as the score in `completed`. It also removes IDs whose time has passed. Counts and lists skip expired IDs, in case no job has completed recently to trigger that cleanup.
 

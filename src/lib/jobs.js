@@ -45,6 +45,39 @@ export async function claimJob(redis, project, queue, leaseMs = DEFAULT_LEASE_MS
   return hash === null ? null : fromHash(hash);
 }
 
+// Renews the lease on a claimed job. `job` is what claimJob returned.
+// Returns false if this worker no longer holds the job.
+export async function heartbeatJob(redis, project, job, leaseMs = DEFAULT_LEASE_MS) {
+  const keys = queueKeys(project, job.queue);
+  const renewed = await redis.heartbeat(
+    // KEYS
+    keys.job(job.id),
+    keys.active,
+    // ARGV
+    job.id,
+    job.leaseToken,
+    leaseMs,
+  );
+  return renewed === 1;
+}
+
+// Marks a claimed job as completed. `job` is what claimJob returned.
+// Returns false, and changes nothing, if this worker no longer holds the job.
+export async function completeJob(redis, project, job, retentionSeconds) {
+  const keys = queueKeys(project, job.queue);
+  const completed = await redis.complete(
+    // KEYS
+    keys.job(job.id),
+    keys.active,
+    keys.completed,
+    // ARGV
+    job.id,
+    job.leaseToken,
+    retentionSeconds,
+  );
+  return completed === 1;
+}
+
 // The fields the script only stores. It sets id, priority, state and the
 // timestamps itself. delayMs is not stored, because runAt replaces it.
 function toHashFields(job) {

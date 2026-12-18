@@ -23,7 +23,7 @@ test.each([...badNumbers, '65536'])('rejects PORT "%s"', (PORT) => {
   expect(() => loadConfig({ PORT })).toThrow('PORT must be');
 });
 
-test.each([...badNumbers, '99999999999999999999'])('rejects COMPLETED_RETENTION_SECONDS "%s"', (value) => {
+test.each([...badNumbers, '3153600001'])('rejects COMPLETED_RETENTION_SECONDS "%s"', (value) => {
   expect(() => loadConfig({ COMPLETED_RETENTION_SECONDS: value })).toThrow('COMPLETED_RETENTION_SECONDS must be');
 });
 
