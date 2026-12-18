@@ -1,0 +1,18 @@
+services:
+  redis:
+    image: redis:8
+    # Section 2 of docs/DESIGN.md explains these settings.
+    command: >
+      redis-server
+      --appendonly yes
+      --appendfsync everysec
+      --maxmemory-policy noeviction
+    ports:
+      # 127.0.0.1 means only this machine can connect. Redis has no password.
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis-data:/data
+
+volumes:
+  # Keeps the data when the container is recreated.
+  redis-data:
