@@ -1,29 +1,17 @@
 // Tests for the two scripts that need a valid lease: heartbeat and complete.
 import { setTimeout as sleep } from 'node:timers/promises';
-import { claimJob, completeJob, heartbeatJob } from '../src/lib/jobs.js';
-import { collectionsHolding, enqueue, keys, queue, redis } from './helpers.js';
+import { completeJob, heartbeatJob } from '../src/lib/jobs.js';
+import { claim, collectionsHolding, enqueue, keys, loseLease, record, redis } from './helpers.js';
 
 const DAY = 86400; // seconds
 
-const claim = (leaseMs) => claimJob(redis, 'default', queue, leaseMs);
 const complete = (job, seconds = DAY) => completeJob(redis, 'default', job, seconds);
 const heartbeat = (job, leaseMs) => heartbeatJob(redis, 'default', job, leaseMs);
-const record = (job) => redis.hgetall(keys.job(job.id));
 const leaseExpiry = async (job) => Number(await redis.zscore(keys.active, job.id));
 
 async function enqueueAndClaim(leaseMs) {
   await enqueue();
   return claim(leaseMs);
-}
-
-// Worker A claims a job and loses it, then worker B claims it.
-// The job is put back by hand, because the reap script does not exist yet.
-async function loseLease() {
-  const a = await enqueueAndClaim();
-  await redis.zrem(keys.active, a.id);
-  await redis.hset(keys.job(a.id), 'state', 'waiting');
-  await redis.zadd(keys.waiting, 0, a.id);
-  return { a, b: await claim() };
 }
 
 describe('heartbeat', () => {

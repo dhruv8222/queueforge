@@ -3,6 +3,10 @@ import { queueKeys } from './keys.js';
 
 const DEFAULT_LEASE_MS = 30_000;
 
+// Limits per call, so that one call does not block Redis for long.
+const REAP_LIMIT = 100;
+const PROMOTE_LIMIT = 50; // From each of delayed and failed, so 100 in total.
+
 // Adds a job, or finds the one already created with the same idempotencyKey.
 // `job` must be complete and valid: this function does not check it or fill in
 // defaults. `redis` must have been through loadScripts().
@@ -76,6 +80,64 @@ export async function completeJob(redis, project, job, retentionSeconds) {
     retentionSeconds,
   );
   return completed === 1;
+}
+
+// Records a lost attempt. `job` is what claimJob returned. Returns the new
+// state, "failed" or "dead", or null if this worker no longer holds the job.
+// errorMessage is stored, so it must not contain secrets.
+// Tests pass their own `random` to make jitter predictable.
+export async function failJob(redis, project, job, errorMessage, random = Math.random) {
+  const keys = queueKeys(project, job.queue);
+  return redis.fail(
+    // KEYS
+    keys.job(job.id),
+    keys.active,
+    keys.failed,
+    keys.dead,
+    // ARGV
+    job.id,
+    job.leaseToken,
+    errorMessage,
+    random(),
+  );
+}
+
+// Recovers jobs whose lease has expired. Returns how many were moved.
+export async function reapJobs(redis, project, queue, random = Math.random) {
+  const keys = queueKeys(project, queue);
+  return redis.reap(
+    // KEYS
+    keys.active,
+    keys.failed,
+    keys.dead,
+    // ARGV
+    keys.job(''), // The start of every job key in this queue.
+    'Lease expired',
+    // One each, so jobs reaped together do not all retry together.
+    ...Array.from({ length: REAP_LIMIT }, () => random()),
+  );
+}
+
+// Moves due delayed and failed jobs to waiting. Returns how many were moved.
+export async function promoteJobs(redis, project, queue) {
+  const keys = queueKeys(project, queue);
+  return redis.promote(
+    // KEYS
+    keys.waiting,
+    keys.delayed,
+    keys.failed,
+    // ARGV
+    keys.job(''), // The start of every job key in this queue.
+    PROMOTE_LIMIT,
+  );
+}
+
+// Gives a dead job a new set of attempts. Returns { status, job }, where status
+// is "retried", "not_found" or "not_dead". job is null unless it was retried.
+export async function retryJob(redis, project, queue, id) {
+  const keys = queueKeys(project, queue);
+  const [status, hash] = await redis.retry(keys.job(id), keys.dead, keys.waiting, id);
+  return { status, job: hash ? fromHash(hash) : null };
 }
 
 // The fields the script only stores. It sets id, priority, state and the

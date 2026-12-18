@@ -135,7 +135,7 @@ Both mean "wait until a certain time", but for different reasons: one is planned
 - *Rejected: putting retries into `delayed`,* as some queues do. It needs one fewer collection, but hides failures.
 
 **Every worker runs the `promote` and `reap` timers, once per second.**
-The scripts are atomic, so it is safe for several workers to run them at once. Each call handles at most 100 jobs so that it does not block Redis for long.
+The scripts are atomic, so it is safe for several workers to run them at once. Each call handles at most 100 jobs so that it does not block Redis for long. `promote` takes up to 50 from each of `delayed` and `failed`, so a flood of one cannot hold up the other.
 - *Rejected: a separate scheduler process.* It is one more thing to run, and nothing would be promoted if it went down.
 - *Rejected: Redis key-expiry notifications.* They are lost if nobody is listening at that moment.
 - The cost: jobs can start about a second late, and nothing is promoted while no workers are running.
@@ -376,7 +376,7 @@ Only `type` is required. `delayMs` defaults to 0 and may be at most one year. It
 
 Listing accepts `limit` (default 20, maximum 100) and `offset` (default 0). `state` is required.
 
-A manual retry sets `attemptsMade` back to 0, giving the job a full set of attempts. It keeps `lastError`, so the reason it died stays visible until another attempt fails.
+A manual retry sets `attemptsMade` back to 0, giving the job a full set of attempts, and clears `finishedAt`. It keeps `lastError`, so the reason it died stays visible until another attempt fails.
 
 ### Decisions
 

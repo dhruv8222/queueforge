@@ -2,8 +2,9 @@
 // Importing this file also registers the hooks below.
 import 'dotenv/config';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { loadConfig } from '../src/lib/config.js';
-import { enqueueJob } from '../src/lib/jobs.js';
+import { claimJob, enqueueJob, promoteJobs, reapJobs } from '../src/lib/jobs.js';
 import { queueKeys } from '../src/lib/keys.js';
 import { createRedisClient } from '../src/lib/redis.js';
 import { loadScripts } from '../src/lib/scripts.js';
@@ -84,4 +85,18 @@ export async function collectionsHolding(id) {
 
 export async function jobCount() {
   return (await allKeys(queue)).filter((key) => key.startsWith(keys.job(''))).length;
+}
+
+export const claim = (leaseMs) => claimJob(redis, 'default', queue, leaseMs);
+export const record = (job) => redis.hgetall(keys.job(job.id));
+
+// Worker A claims a job and "crashes", then worker B claims the same job.
+export async function loseLease() {
+  await enqueue({ backoffMs: 1 });
+  const a = await claim(1);
+  await sleep(20); // A's lease expires.
+  await reapJobs(redis, 'default', queue);
+  await sleep(20); // The backoff passes.
+  await promoteJobs(redis, 'default', queue);
+  return { a, b: await claim() };
 }
