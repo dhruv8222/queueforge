@@ -209,19 +209,19 @@ Timestamps have 13 digits and stay below 10^13 until the year 2286, so time can 
 
 **`enqueue` claims the key and creates the job in one script.** If the client sent an `idempotencyKey`:
 
-1. Run `SET idem:<key> <new job ID> NX` with a 24-hour expiry. `NX` means "only if it does not exist yet".
-2. If it was set, create the job as normal. The API returns `201`.
-3. If it already existed, look up the job it points to and return that. The API returns `200`.
-4. If that job's record has already been deleted, point the key at the new ID, create the job, and return `201`.
+1. `GET` the key. If it points to a job that still exists, return that job. The API returns `200`.
+2. Otherwise, the key is new or its job's record has been deleted. `SET` the key to the new job ID with a 24-hour expiry, and create the job. The API returns `201`.
 
-- *Rejected: running `SET NX` separately, before creating the job.* A crash in between would leave a key pointing to a job that does not exist.
-- *Rejected: checking with `GET` first.* Two identical requests could both see "not there" and both create a job.
+Reading and then writing is safe here only because both happen inside one script.
+
+- *Rejected: running `SET NX` as a separate command, before creating the job.* A crash in between would leave a key pointing to a job that does not exist.
+- *Rejected: checking with `GET` as a separate command.* Two identical requests could both see "not there" and both create a job.
 - *Rejected: using the client's key as the job ID.* It needs one fewer key, but ties how long we deduplicate to how long we keep the job.
 
 **The key lasts 24 hours from the first request; repeats do not extend it.** Most client retries happen within seconds or minutes. A day also covers a client that was down overnight, without using memory forever.
 - *Rejected: a few minutes.* A client recovering from a longer outage would create duplicates.
 - *Rejected: never expiring.* Memory use would grow with every key ever sent.
-- Because of step 4, protection ends early if a completed job is deleted sooner. If you shorten the retention period below 24 hours, you also shorten this window for completed jobs.
+- Because of step 2, protection ends early if a completed job is deleted sooner. If you shorten the retention period below 24 hours, you also shorten this window for completed jobs.
 
 Rules worth knowing:
 - Keys are separate for each queue.

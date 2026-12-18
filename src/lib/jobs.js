@@ -1,0 +1,76 @@
+import { randomUUID } from 'node:crypto';
+import { queueKeys } from './keys.js';
+
+// Adds a job, or finds the one already created with the same idempotencyKey.
+// `job` must be complete and valid: this function does not check it or fill in
+// defaults. `redis` must have been through loadScripts().
+export async function enqueueJob(redis, project, job) {
+  const keys = queueKeys(project, job.queue);
+  const id = randomUUID();
+  const hasIdempotencyKey = job.idempotencyKey != null;
+
+  const [created, hash] = await redis.enqueue(
+    // KEYS
+    keys.job(id),
+    keys.waiting,
+    keys.delayed,
+    keys.idem(job.idempotencyKey ?? ''), // The script ignores it if there is none.
+    // ARGV
+    id,
+    job.priority,
+    job.delayMs,
+    hasIdempotencyKey ? '1' : '0',
+    keys.job(''), // The start of every job key in this queue.
+    ...toHashFields(job),
+  );
+
+  return { created: created === 1, job: fromHash(hash) };
+}
+
+// The fields the script only stores. It sets id, priority, state and the
+// timestamps itself. delayMs is not stored, because runAt replaces it.
+function toHashFields(job) {
+  const fields = [
+    'queue', job.queue,
+    'type', job.type,
+    'payload', JSON.stringify(job.payload),
+    'maxAttempts', job.maxAttempts,
+    'backoffMs', job.backoffMs,
+    'jitter', String(job.jitter),
+    'timeoutMs', job.timeoutMs,
+    'attemptsMade', 0,
+  ];
+  // Null fields are left out of the hash.
+  if (job.idempotencyKey != null) fields.push('idempotencyKey', job.idempotencyKey);
+  return fields;
+}
+
+// Redis returns a hash as [name, value, name, value, ...], all strings.
+// This turns it back into a job with proper types, and null for missing fields.
+function fromHash(flat) {
+  const hash = {};
+  for (let i = 0; i < flat.length; i += 2) hash[flat[i]] = flat[i + 1];
+
+  const numberOrNull = (text) => (text === undefined ? null : Number(text));
+
+  return {
+    id: hash.id,
+    queue: hash.queue,
+    type: hash.type,
+    payload: JSON.parse(hash.payload),
+    priority: Number(hash.priority),
+    maxAttempts: Number(hash.maxAttempts),
+    backoffMs: Number(hash.backoffMs),
+    jitter: hash.jitter === 'true',
+    timeoutMs: Number(hash.timeoutMs),
+    idempotencyKey: hash.idempotencyKey ?? null,
+    state: hash.state,
+    attemptsMade: Number(hash.attemptsMade),
+    createdAt: Number(hash.createdAt),
+    runAt: Number(hash.runAt),
+    startedAt: numberOrNull(hash.startedAt),
+    finishedAt: numberOrNull(hash.finishedAt),
+    lastError: hash.lastError ?? null,
+    leaseToken: hash.leaseToken ?? null,
+  };
+}
