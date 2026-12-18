@@ -5,11 +5,9 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { loadConfig } from '../src/lib/config.js';
 import { claimJob, enqueueJob, promoteJobs, reapJobs } from '../src/lib/jobs.js';
-import { queueKeys } from '../src/lib/keys.js';
+import { queueKeys, STATES } from '../src/lib/keys.js';
 import { createRedisClient } from '../src/lib/redis.js';
 import { loadScripts } from '../src/lib/scripts.js';
-
-const STATES = ['waiting', 'delayed', 'active', 'failed', 'completed', 'dead'];
 
 const clients = [];
 const usedQueues = [];

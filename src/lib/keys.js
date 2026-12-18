@@ -1,5 +1,7 @@
 // Builds Redis key names, as listed in section 2 of docs/DESIGN.md.
 
+export const STATES = ['waiting', 'delayed', 'active', 'failed', 'completed', 'dead'];
+
 // Excluding ":" and braces means a name cannot break the key format.
 const VALID_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -23,9 +25,13 @@ export function queueKeys(project, queue) {
   };
 }
 
-export function assertValidName(label, name) {
+export function isValidName(name) {
   // The type check matters: test() would turn undefined into "undefined".
-  if (typeof name !== 'string' || !VALID_NAME.test(name)) {
+  return typeof name === 'string' && VALID_NAME.test(name);
+}
+
+export function assertValidName(label, name) {
+  if (!isValidName(name)) {
     throw new Error(`Invalid ${label} name: use 1-64 letters, digits, "-" or "_"`);
   }
 }

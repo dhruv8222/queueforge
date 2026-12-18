@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { queueKeys } from './keys.js';
+import { queueKeys, STATES } from './keys.js';
 
 const DEFAULT_LEASE_MS = 30_000;
 
@@ -30,7 +30,7 @@ export async function enqueueJob(redis, project, job) {
     ...toHashFields(job),
   );
 
-  return { created: created === 1, job: fromHash(hash) };
+  return { created: created === 1, job: toJob(fromFlat(hash)) };
 }
 
 // Claims the most urgent waiting job, or returns null if there is none.
@@ -46,7 +46,7 @@ export async function claimJob(redis, project, queue, leaseMs = DEFAULT_LEASE_MS
     randomUUID(), // The lease token.
     leaseMs,
   );
-  return hash === null ? null : fromHash(hash);
+  return hash === null ? null : toJob(fromFlat(hash));
 }
 
 // Renews the lease on a claimed job. `job` is what claimJob returned.
@@ -137,7 +137,58 @@ export async function promoteJobs(redis, project, queue) {
 export async function retryJob(redis, project, queue, id) {
   const keys = queueKeys(project, queue);
   const [status, hash] = await redis.retry(keys.job(id), keys.dead, keys.waiting, id);
-  return { status, job: hash ? fromHash(hash) : null };
+  return { status, job: hash ? toJob(fromFlat(hash)) : null };
+}
+
+// The three functions below only read, so they do not need a script.
+
+// Returns one job, or null if it does not exist.
+export async function getJob(redis, project, queue, id) {
+  const hash = await redis.hgetall(queueKeys(project, queue).job(id));
+  return hash.id === undefined ? null : toJob(hash); // A missing hash is {}.
+}
+
+// Lists jobs in one state. Finished jobs come newest first, and the others in
+// the order they are due.
+export async function listJobs(redis, project, queue, { state, limit, offset }) {
+  const keys = queueKeys(project, queue);
+  const min = state === 'completed' ? await notExpired(redis) : '-inf';
+  const page = ['LIMIT', offset, limit];
+
+  const ids = state === 'completed' || state === 'dead'
+    ? await redis.zrevrangebyscore(keys[state], '+inf', min, ...page)
+    : await redis.zrangebyscore(keys[state], min, '+inf', ...page);
+
+  const jobs = await Promise.all(ids.map((id) => getJob(redis, project, queue, id)));
+  // A job can move on or be deleted after its ID was read, so leave those out.
+  // A page can therefore hold slightly fewer jobs than the limit.
+  return jobs.filter((job) => job?.state === state);
+}
+
+// Returns the number of jobs in each state, such as { waiting: 3, ... }.
+export async function countJobs(redis, project, queue) {
+  const keys = queueKeys(project, queue);
+  const min = await notExpired(redis);
+
+  // MULTI takes all the counts at one moment, so a moving job is counted once.
+  const multi = redis.multi();
+  for (const state of STATES) {
+    multi.zcount(keys[state], state === 'completed' ? min : '-inf', '+inf');
+  }
+  const replies = await multi.exec(); // [[error, count], ...]
+
+  return Object.fromEntries(STATES.map((state, i) => {
+    const [error, count] = replies[i];
+    if (error) throw error;
+    return [state, count];
+  }));
+}
+
+// completed is scored by deletion time, and can still hold IDs of records that
+// are gone. This is the lowest score to accept: "(" means "greater than".
+async function notExpired(redis) {
+  const [seconds, micros] = await redis.time();
+  return `(${Number(seconds) * 1000 + Math.floor(Number(micros) / 1000)}`;
 }
 
 // The fields the script only stores. It sets id, priority, state and the
@@ -158,12 +209,16 @@ function toHashFields(job) {
   return fields;
 }
 
-// Redis returns a hash as [name, value, name, value, ...], all strings.
-// This turns it back into a job with proper types, and null for missing fields.
-function fromHash(flat) {
+// Scripts return a hash as [name, value, name, value, ...].
+function fromFlat(flat) {
   const hash = {};
   for (let i = 0; i < flat.length; i += 2) hash[flat[i]] = flat[i + 1];
+  return hash;
+}
 
+// Redis stores only strings. This turns a hash back into a job with proper
+// types, and null for missing fields.
+function toJob(hash) {
   const numberOrNull = (text) => (text === undefined ? null : Number(text));
 
   return {

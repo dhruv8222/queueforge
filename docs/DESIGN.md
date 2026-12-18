@@ -333,7 +333,7 @@ Redis hashes store only strings. Our code converts numbers and booleans, stores 
 | `GET /queues/:queue/stats` | Count jobs in each state | `200` | `400` |
 | `POST /queues/:queue/jobs/:id/retry` | Retry a dead job | `200` | `404`, `409` if not `dead` |
 
-Any endpoint returns `503` if Redis is unavailable. Errors always look like this:
+Any endpoint returns `400` for an invalid queue name and `503` if Redis is unavailable. A body over 100 KB gets `413`. Errors always look like this:
 
 ```json
 { "error": { "code": "JOB_NOT_FOUND", "message": "No job with that id" } }
@@ -385,7 +385,7 @@ Only `type` is required. `delayMs` defaults to 0 and may be at most one year. It
 
 ### Listing and retrying
 
-Listing accepts `limit` (default 20, maximum 100) and `offset` (default 0). `state` is required.
+Listing accepts `limit` (default 20, maximum 100) and `offset` (default 0). `state` is required. The response is `{ "jobs": [...] }`. `completed` and `dead` jobs come newest first, and the others in the order they are due. Stats returns one count per state, such as `{ "waiting": 3, "delayed": 0, ... }`.
 
 A manual retry sets `attemptsMade` back to 0, giving the job a full set of attempts, and clears `finishedAt`. It keeps `lastError`, so the reason it died stays visible until another attempt fails.
 
@@ -402,6 +402,15 @@ A manual retry sets `attemptsMade` back to 0, giving the job a full set of attem
 
 **`200` for a repeated key.** Nothing was created, so `201` would be misleading. The client still gets the job it wanted.
 - *Rejected: `409 Conflict`.* A safe retry would look like an error.
+
+**Unknown body fields return `400`.** A typo such as `prioritty` is reported, not silently ignored.
+- *Rejected: ignoring them.* The job would run with a default the client did not expect.
+
+**The API fails quickly when Redis is down.** It returns `503` at once if it is not connected, or after 2 seconds if Redis does not answer.
+- *Rejected: holding commands until Redis returns,* as ioredis does by default. Clients would be left waiting.
+- If the connection drops during a request, a `503` cannot say whether the job was saved. Clients should retry with the same `idempotencyKey`.
+
+**The API listens only on `127.0.0.1`.** v1 has no authentication, so other machines cannot connect.
 
 **Workers talk to Redis directly.**
 - *Rejected: claim and complete endpoints.* They would allow workers in other languages, but add a network hop and a larger API to secure.
