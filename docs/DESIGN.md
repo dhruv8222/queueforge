@@ -140,6 +140,17 @@ The scripts are atomic, so it is safe for several workers to run them at once. E
 - *Rejected: Redis key-expiry notifications.* They are lost if nobody is listening at that moment.
 - The cost: jobs can start about a second late, and nothing is promoted while no workers are running.
 
+### Decisions: the worker loop
+
+**A worker serves one queue and runs one job at a time.** `WORKER_QUEUE` names the queue (default `email`). To process more at once, run more workers.
+- *Rejected for now: several jobs at once in one worker.* It suits handlers that mostly wait, but makes shutdown and timeouts harder to follow.
+
+**After finding the queue empty, a worker waits 500 ms before trying again.** A new job may therefore start up to half a second late.
+- *Rejected: trying again immediately.* It would keep Redis and the worker busy for nothing.
+
+**On Ctrl+C or `SIGTERM`, a worker finishes its current job and claims no more.** A second signal stops it immediately, and the lease then recovers the job.
+- *Rejected: always stopping immediately.* Every restart would cost the running job an attempt.
+
 ## 2. Redis key schema
 
 All keys for a queue start with `qf:{<project>:<queue>}:`. In v1 the project is always `default`, so the `email` queue uses:

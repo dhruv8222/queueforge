@@ -23,7 +23,7 @@ export function queueKeys(project, queue) {
   };
 }
 
-function assertValidName(label, name) {
+export function assertValidName(label, name) {
   // The type check matters: test() would turn undefined into "undefined".
   if (typeof name !== 'string' || !VALID_NAME.test(name)) {
     throw new Error(`Invalid ${label} name: use 1-64 letters, digits, "-" or "_"`);

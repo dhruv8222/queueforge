@@ -1,9 +1,12 @@
 // Reads settings from environment variables and rejects invalid ones.
 
+import { assertValidName } from './keys.js';
+
 const DEFAULTS = {
   REDIS_URL: 'redis://localhost:6379',
   PORT: '3000',
   COMPLETED_RETENTION_SECONDS: '86400', // 24 hours
+  WORKER_QUEUE: 'email',
 };
 
 // 100 years. Far larger values would give Redis an expiry time it rejects.
@@ -23,6 +26,7 @@ export function loadConfig(env = process.env) {
       read('COMPLETED_RETENTION_SECONDS'),
       MAX_RETENTION_SECONDS,
     ),
+    workerQueue: parseQueueName(read('WORKER_QUEUE')),
   };
 }
 
@@ -44,6 +48,11 @@ function parseWholeNumber(name, text, max) {
     throw new Error(`${name} must be a whole number from 1 to ${max}, got "${text}"`);
   }
   return value;
+}
+
+function parseQueueName(text) {
+  assertValidName('WORKER_QUEUE', text);
+  return text;
 }
 
 function parseRedisUrl(text) {
