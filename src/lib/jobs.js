@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { queueKeys } from './keys.js';
 
+const DEFAULT_LEASE_MS = 30_000;
+
 // Adds a job, or finds the one already created with the same idempotencyKey.
 // `job` must be complete and valid: this function does not check it or fill in
 // defaults. `redis` must have been through loadScripts().
@@ -25,6 +27,22 @@ export async function enqueueJob(redis, project, job) {
   );
 
   return { created: created === 1, job: fromHash(hash) };
+}
+
+// Claims the most urgent waiting job, or returns null if there is none.
+// The caller needs job.leaseToken later, to prove it still holds the job.
+export async function claimJob(redis, project, queue, leaseMs = DEFAULT_LEASE_MS) {
+  const keys = queueKeys(project, queue);
+  const hash = await redis.claim(
+    // KEYS
+    keys.waiting,
+    keys.active,
+    // ARGV
+    keys.job(''), // The start of every job key in this queue.
+    randomUUID(), // The lease token.
+    leaseMs,
+  );
+  return hash === null ? null : fromHash(hash);
 }
 
 // The fields the script only stores. It sets id, priority, state and the
